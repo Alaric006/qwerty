@@ -4,6 +4,7 @@ use crate::{
     lower::ty::{ast_func_mlir_ty, ast_ty_to_mlir_tys, dbg_to_loc},
 };
 use dashu::{base::BitTest, integer::UBig};
+use heap_master::heapify;
 use melior::{
     dialect::{arith, qcirc, qwerty, scf},
     ir::{
@@ -973,23 +974,13 @@ fn ast_qpu_qlit_pairs_to_mlir(
     (term_tys, superpos_attr)
 }
 
-fn ast_qpu_expr_to_mlir(
-    expr: &qpu::Expr,
-    ctx: &mut Ctx,
-    block: &Block<'static>,
-) -> (ast::Type, ComputeKind, Vec<Value<'static, 'static>>) {
-    let mut executor = heap_master::Executor::new();
-    let spawner = executor.spawner();
-    let root = ast_qpu_expr_to_mlir_heap(expr, ctx, block, spawner);
-    executor.execute(root)
-}
 /// Converts a `@qpu` AST Expr node to mlir::Values by appending ops to the
 /// provided block.
-async fn ast_qpu_expr_to_mlir_heap(
+#[heapify]
+fn ast_qpu_expr_to_mlir(
     expr: &qpu::Expr,
     ctx: &mut Ctx<'_>,
     block: &Block<'static>,
-    spawner: heap_master::Spawner<'_>,
 ) -> (ast::Type, ComputeKind, Vec<Value<'static, 'static>>) {
     match expr {
         qpu::Expr::Variable(var @ Variable { name, dbg }) => {
@@ -1038,22 +1029,10 @@ async fn ast_qpu_expr_to_mlir_heap(
 
         qpu::Expr::Pipe(pipe @ Pipe { lhs, rhs, dbg }) => {
             let loc = dbg_to_loc(dbg.clone());
-            let (lhs_ty, lhs_compute_kind, lhs_vals) = spawner
-                .heapify(ast_qpu_expr_to_mlir_heap(
-                    &**lhs,
-                    ctx,
-                    block,
-                    spawner.clone(),
-                ))
-                .await;
-            let (rhs_ty, rhs_compute_kind, rhs_vals) = spawner
-                .heapify(ast_qpu_expr_to_mlir_heap(
-                    &**rhs,
-                    ctx,
-                    block,
-                    spawner.clone(),
-                ))
-                .await;
+            let (lhs_ty, lhs_compute_kind, lhs_vals) =
+                heap_call!(ast_qpu_expr_to_mlir(&**lhs, ctx, block));
+            let (rhs_ty, rhs_compute_kind, rhs_vals) =
+                heap_call!(ast_qpu_expr_to_mlir(&**rhs, ctx, block));
             assert_eq!(
                 rhs_vals.len(),
                 1,
@@ -1074,22 +1053,10 @@ async fn ast_qpu_expr_to_mlir_heap(
         }
 
         qpu::Expr::Compose(compose @ Compose { inner, outer, dbg }) => {
-            let (inner_ty, inner_compute_kind, inner_vals) = spawner
-                .heapify(ast_qpu_expr_to_mlir_heap(
-                    &**inner,
-                    ctx,
-                    block,
-                    spawner.clone(),
-                ))
-                .await;
-            let (outer_ty, outer_compute_kind, outer_vals) = spawner
-                .heapify(ast_qpu_expr_to_mlir_heap(
-                    &**outer,
-                    ctx,
-                    block,
-                    spawner.clone(),
-                ))
-                .await;
+            let (inner_ty, inner_compute_kind, inner_vals) =
+                heap_call!(ast_qpu_expr_to_mlir(&**inner, ctx, block));
+            let (outer_ty, outer_compute_kind, outer_vals) =
+                heap_call!(ast_qpu_expr_to_mlir(&**outer, ctx, block));
             assert_eq!(
                 (inner_vals.len(), outer_vals.len()),
                 (1, 1),
@@ -1238,9 +1205,7 @@ async fn ast_qpu_expr_to_mlir_heap(
                 Vec<Vec<Value<'static, 'static>>>,
             ) = (vec![], vec![]);
             for val in vals {
-                let (ty, compute_kind, vals) = spawner
-                    .heapify(ast_qpu_expr_to_mlir_heap(val, ctx, block, spawner.clone()))
-                    .await;
+                let (ty, compute_kind, vals) = heap_call!(ast_qpu_expr_to_mlir(val, ctx, block));
                 val_results.push((ty, compute_kind));
                 val_vals_2d.push(vals);
             }
@@ -1337,14 +1302,8 @@ async fn ast_qpu_expr_to_mlir_heap(
         ) => {
             let loc = dbg_to_loc(dbg.clone());
 
-            let (val_ty, val_compute_kind, val_vals) = spawner
-                .heapify(ast_qpu_expr_to_mlir_heap(
-                    &**val,
-                    ctx,
-                    block,
-                    spawner.clone(),
-                ))
-                .await;
+            let (val_ty, val_compute_kind, val_vals) =
+                heap_call!(ast_qpu_expr_to_mlir(&**val, ctx, block));
 
             let (ty, compute_kind) = tilt
                 .calc_type(&(val_ty, val_compute_kind))
@@ -1584,22 +1543,10 @@ async fn ast_qpu_expr_to_mlir_heap(
         ) => {
             let loc = dbg_to_loc(dbg.clone());
 
-            let (then_ty, then_compute_kind, then_vals) = spawner
-                .heapify(ast_qpu_expr_to_mlir_heap(
-                    then_func,
-                    ctx,
-                    block,
-                    spawner.clone(),
-                ))
-                .await;
-            let (else_ty, else_compute_kind, else_vals) = spawner
-                .heapify(ast_qpu_expr_to_mlir_heap(
-                    else_func,
-                    ctx,
-                    block,
-                    spawner.clone(),
-                ))
-                .await;
+            let (then_ty, then_compute_kind, then_vals) =
+                heap_call!(ast_qpu_expr_to_mlir(then_func, ctx, block));
+            let (else_ty, else_compute_kind, else_vals) =
+                heap_call!(ast_qpu_expr_to_mlir(else_func, ctx, block));
             let pred_ty = pred
                 .typecheck()
                 .expect("Predicate basis to pass typechecking");
@@ -1791,9 +1738,8 @@ async fn ast_qpu_expr_to_mlir_heap(
         ) => {
             let loc = dbg_to_loc(dbg.clone());
 
-            let (cond_ty, cond_compute_kind, cond_vals) = spawner
-                .heapify(ast_qpu_expr_to_mlir_heap(cond, ctx, block, spawner.clone()))
-                .await;
+            let (cond_ty, cond_compute_kind, cond_vals) =
+                heap_call!(ast_qpu_expr_to_mlir(cond, ctx, block));
             assert_eq!(cond_vals.len(), 1);
             let cond_bitbundle = cond_vals[0];
 
@@ -1807,14 +1753,8 @@ async fn ast_qpu_expr_to_mlir_heap(
             let then_block = Block::new(then_block_args);
 
             let mut conditional_ctx = conditional.linearity_check_before_then(&ctx.type_env);
-            let (then_ty, then_compute_kind, then_vals) = spawner
-                .heapify(ast_qpu_expr_to_mlir_heap(
-                    then_expr,
-                    ctx,
-                    &then_block,
-                    spawner.clone(),
-                ))
-                .await;
+            let (then_ty, then_compute_kind, then_vals) =
+                heap_call!(ast_qpu_expr_to_mlir(then_expr, ctx, &then_block));
             then_block.append_operation(scf::r#yield(&then_vals, loc));
             conditional
                 .linearity_check_after_then_before_else(&mut ctx.type_env, &mut conditional_ctx);
@@ -1824,14 +1764,8 @@ async fn ast_qpu_expr_to_mlir_heap(
 
             let else_block_args = &[];
             let else_block = Block::new(else_block_args);
-            let (else_ty, else_compute_kind, else_vals) = spawner
-                .heapify(ast_qpu_expr_to_mlir_heap(
-                    else_expr,
-                    ctx,
-                    &else_block,
-                    spawner.clone(),
-                ))
-                .await;
+            let (else_ty, else_compute_kind, else_vals) =
+                heap_call!(ast_qpu_expr_to_mlir(else_expr, ctx, &else_block));
             else_block.append_operation(scf::r#yield(&else_vals, loc));
             conditional
                 .linearity_check_after_else(&ctx.type_env, &conditional_ctx)
@@ -1906,14 +1840,8 @@ async fn ast_qpu_expr_to_mlir_heap(
         qpu::Expr::Adjoint(adj @ Adjoint { func, dbg }) => {
             let loc = dbg_to_loc(dbg.clone());
 
-            let (func_ty, func_compute_kind, func_vals) = spawner
-                .heapify(ast_qpu_expr_to_mlir_heap(
-                    &**func,
-                    ctx,
-                    block,
-                    spawner.clone(),
-                ))
-                .await;
+            let (func_ty, func_compute_kind, func_vals) =
+                heap_call!(ast_qpu_expr_to_mlir(&**func, ctx, block));
             assert_eq!(
                 func_vals.len(),
                 1,

@@ -277,9 +277,23 @@ checksum = "0cc23270f6e1808e30a928bdc84dea0b9b4136a8bc82338574f23baf47bbd280"
 
 [[package]]
 name = "heap_master"
-version = "0.1.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d510701d3bdcfbb5d95aa549358401c24aff358f4c3d9f24e467705231adad2c"
+checksum = "83341f797e4e517be833832742d546c7be0a08500ccd449e6a62497eae10eb2f"
+dependencies = [
+ "heap_master_macro",
+]
+
+[[package]]
+name = "heap_master_macro"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "80dfcf81af65fa16974df394bd7f7dee4632fa838e5c7740ce2837a6427767ad"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "itertools"

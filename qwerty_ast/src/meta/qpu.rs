@@ -5,6 +5,7 @@ use crate::{
     meta::{DimExpr, DimVar, Progress, expand::MacroEnv},
 };
 use dashu::integer::{IBig, UBig};
+use heap_master::heapify;
 use itertools::Itertools;
 use qwerty_ast_macros::{gen_rebuild, rebuild, rewrite_match, rewrite_ty, visitor_write};
 use std::fmt;
@@ -1122,18 +1123,17 @@ impl fmt::Display for MetaExpr {
 
 impl Clone for MetaExpr {
     fn clone(&self) -> Self {
-        let mut executor = heap_master::Executor::new();
-        let spawner = executor.spawner();
-        executor.execute(self.clone_heap(spawner))
+        self.clone_impl()
     }
 }
 
 impl MetaExpr {
-    async fn clone_heap(&self, spawner: heap_master::Spawner<'_>) -> Self {
+    #[heapify]
+    fn clone_impl(&self) -> Self {
         match self {
             Self::ExprMacro { name, arg, dbg } => Self::ExprMacro {
                 name: name.clone(),
-                arg: Box::new(spawner.heapify(arg.clone_heap(spawner.clone())).await),
+                arg: Box::new(heap_call!(arg.clone_impl())),
                 dbg: dbg.clone(),
             },
             Self::BasisMacro { name, arg, dbg } => Self::BasisMacro {
@@ -1142,7 +1142,7 @@ impl MetaExpr {
                 dbg: dbg.clone(),
             },
             Self::BroadcastTensor { val, factor, dbg } => Self::BroadcastTensor {
-                val: Box::new(spawner.heapify(val.clone_heap(spawner.clone())).await),
+                val: Box::new(heap_call!(val.clone_impl())),
                 factor: factor.clone(),
                 dbg: dbg.clone(),
             },
@@ -1157,7 +1157,7 @@ impl MetaExpr {
                 upper_bound,
                 dbg,
             } => Self::Repeat {
-                for_each: Box::new(spawner.heapify(for_each.clone_heap(spawner.clone())).await),
+                for_each: Box::new(heap_call!(for_each.clone_impl())),
                 iter_var: iter_var.clone(),
                 upper_bound: upper_bound.clone(),
                 dbg: dbg.clone(),
@@ -1172,22 +1172,22 @@ impl MetaExpr {
                 embed_kind,
                 dbg,
             } => Self::EmbedClassical {
-                func: Box::new(spawner.heapify(func.clone_heap(spawner.clone())).await),
+                func: Box::new(heap_call!(func.clone_impl())),
                 embed_kind: embed_kind.clone(),
                 dbg: dbg.clone(),
             },
             Self::Adjoint { func, dbg } => Self::Adjoint {
-                func: Box::new(spawner.heapify(func.clone_heap(spawner.clone())).await),
+                func: Box::new(heap_call!(func.clone_impl())),
                 dbg: dbg.clone(),
             },
             Self::Pipe { lhs, rhs, dbg } => Self::Pipe {
-                lhs: Box::new(spawner.heapify(lhs.clone_heap(spawner.clone())).await),
-                rhs: Box::new(spawner.heapify(rhs.clone_heap(spawner.clone())).await),
+                lhs: Box::new(heap_call!(lhs.clone_impl())),
+                rhs: Box::new(heap_call!(rhs.clone_impl())),
                 dbg: dbg.clone(),
             },
             Self::Compose { inner, outer, dbg } => Self::Compose {
-                inner: Box::new(spawner.heapify(inner.clone_heap(spawner.clone())).await),
-                outer: Box::new(spawner.heapify(outer.clone_heap(spawner.clone())).await),
+                inner: Box::new(heap_call!(inner.clone_impl())),
+                outer: Box::new(heap_call!(outer.clone_impl())),
                 dbg: dbg.clone(),
             },
             Self::Measure { basis, dbg } => Self::Measure {
@@ -1196,8 +1196,8 @@ impl MetaExpr {
             },
             Self::Discard { dbg } => Self::Discard { dbg: dbg.clone() },
             Self::BiTensor { left, right, dbg } => Self::BiTensor {
-                left: Box::new(spawner.heapify(left.clone_heap(spawner.clone())).await),
-                right: Box::new(spawner.heapify(right.clone_heap(spawner.clone())).await),
+                left: Box::new(heap_call!(left.clone_impl())),
+                right: Box::new(heap_call!(right.clone_impl())),
                 dbg: dbg.clone(),
             },
             Self::Tilt {
@@ -1205,7 +1205,7 @@ impl MetaExpr {
                 angle_deg,
                 dbg,
             } => Self::Tilt {
-                val: Box::new(spawner.heapify(val.clone_heap(spawner.clone())).await),
+                val: Box::new(heap_call!(val.clone_impl())),
                 angle_deg: angle_deg.clone(),
                 dbg: dbg.clone(),
             },
@@ -1220,8 +1220,8 @@ impl MetaExpr {
                 pred,
                 dbg,
             } => Self::Predicated {
-                then_func: Box::new(spawner.heapify(then_func.clone_heap(spawner.clone())).await),
-                else_func: Box::new(spawner.heapify(else_func.clone_heap(spawner.clone())).await),
+                then_func: Box::new(heap_call!(then_func.clone_impl())),
+                else_func: Box::new(heap_call!(else_func.clone_impl())),
                 pred: pred.clone(),
                 dbg: dbg.clone(),
             },
@@ -1239,9 +1239,9 @@ impl MetaExpr {
                 cond,
                 dbg,
             } => Self::Conditional {
-                then_expr: Box::new(spawner.heapify(then_expr.clone_heap(spawner.clone())).await),
-                else_expr: Box::new(spawner.heapify(else_expr.clone_heap(spawner.clone())).await),
-                cond: Box::new(spawner.heapify(cond.clone_heap(spawner.clone())).await),
+                then_expr: Box::new(heap_call!(then_expr.clone_impl())),
+                else_expr: Box::new(heap_call!(else_expr.clone_impl())),
+                cond: Box::new(heap_call!(cond.clone_impl())),
                 dbg: dbg.clone(),
             },
             Self::QLit { vec } => Self::QLit { vec: vec.clone() },

@@ -8,7 +8,7 @@ use crate::{
     typecheck,
 };
 use dashu::{base::DivRem, integer::IBig};
-use heap_master::{Executor, Spawner};
+use heap_master::heapify;
 use std::collections::HashMap;
 use std::fmt;
 
@@ -956,25 +956,18 @@ impl qpu::MetaBasis {
 }
 
 pub trait ExprConstrainable {
+    #[heapify]
     fn build_type_constraints(
         &self,
         tv_allocator: &mut TypeVarAllocator,
         env: &mut TypeEnv,
         ty_constraints: &mut TypeConstraints,
         dv_constraints: &mut DimVarConstraints,
-    ) -> Result<InferType, LowerError>;
-
-    async fn build_type_constraints_heap(
-        &self,
-        tv_allocator: &mut TypeVarAllocator,
-        env: &mut TypeEnv,
-        ty_constraints: &mut TypeConstraints,
-        dv_constraints: &mut DimVarConstraints,
-        spawner: Spawner<'_>,
     ) -> Result<InferType, LowerError>;
 }
 
 impl ExprConstrainable for qpu::MetaExpr {
+    #[heapify]
     fn build_type_constraints(
         &self,
         tv_allocator: &mut TypeVarAllocator,
@@ -982,36 +975,14 @@ impl ExprConstrainable for qpu::MetaExpr {
         ty_constraints: &mut TypeConstraints,
         dv_constraints: &mut DimVarConstraints,
     ) -> Result<InferType, LowerError> {
-        let mut executor = Executor::new();
-        let spawner = executor.spawner();
-        let root = self.build_type_constraints_heap(
-            tv_allocator,
-            env,
-            ty_constraints,
-            dv_constraints,
-            spawner,
-        );
-        executor.execute(root)
-    }
-    async fn build_type_constraints_heap(
-        &self,
-        tv_allocator: &mut TypeVarAllocator,
-        env: &mut TypeEnv,
-        ty_constraints: &mut TypeConstraints,
-        dv_constraints: &mut DimVarConstraints,
-        spawner: Spawner<'_>,
-    ) -> Result<InferType, LowerError> {
         match self {
             qpu::MetaExpr::BroadcastTensor { val, factor, dbg } => {
-                let val_ty = spawner
-                    .heapify(val.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
+                let val_ty = heap_call!(val.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
                 InferType::broadcast_tensor(
                     tv_allocator,
                     /*allow_func=*/ true,
@@ -1092,37 +1063,28 @@ impl ExprConstrainable for qpu::MetaExpr {
             }
 
             qpu::MetaExpr::Adjoint { func, .. } => {
-                let func_ty = spawner
-                    .heapify(func.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
+                let func_ty = heap_call!(func.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
                 Ok(func_ty)
             }
 
             qpu::MetaExpr::Pipe { lhs, rhs, dbg } => {
-                let lhs_ty = spawner
-                    .heapify(lhs.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
-                let rhs_ty = spawner
-                    .heapify(rhs.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
+                let lhs_ty = heap_call!(lhs.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
+                let rhs_ty = heap_call!(rhs.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
 
                 // TODO: remove this hack and restore the proper TAPL way probably
                 if let InferType::FuncType { in_ty, out_ty } = rhs_ty {
@@ -1141,24 +1103,18 @@ impl ExprConstrainable for qpu::MetaExpr {
             }
 
             qpu::MetaExpr::Compose { inner, outer, dbg } => {
-                let inner_ty = spawner
-                    .heapify(inner.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
-                let outer_ty = spawner
-                    .heapify(outer.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
+                let inner_ty = heap_call!(inner.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
+                let outer_ty = heap_call!(outer.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
 
                 // TODO: remove this hack and follow my understanding of the
                 //       TAPL way instead
@@ -1243,24 +1199,18 @@ impl ExprConstrainable for qpu::MetaExpr {
             }),
 
             qpu::MetaExpr::BiTensor { left, right, dbg } => {
-                let left_ty = spawner
-                    .heapify(left.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
-                let right_ty = spawner
-                    .heapify(right.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
+                let left_ty = heap_call!(left.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
+                let right_ty = heap_call!(right.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
 
                 InferType::bi_tensor(
                     tv_allocator,
@@ -1272,15 +1222,12 @@ impl ExprConstrainable for qpu::MetaExpr {
             }
 
             qpu::MetaExpr::Tilt { val, .. } => {
-                let val_ty = spawner
-                    .heapify(val.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
+                let val_ty = heap_call!(val.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
                 Ok(val_ty)
             }
 
@@ -1335,24 +1282,18 @@ impl ExprConstrainable for qpu::MetaExpr {
                 pred,
                 dbg,
             } => {
-                let then_ty = spawner
-                    .heapify(then_func.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
-                let else_ty = spawner
-                    .heapify(else_func.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
+                let then_ty = heap_call!(then_func.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
+                let else_ty = heap_call!(else_func.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
 
                 if let Some(num_target_qubits) = pred.target_atom_count() {
                     if let InferType::FuncType { in_ty, out_ty } = &then_ty {
@@ -1431,6 +1372,7 @@ impl ExprConstrainable for qpu::MetaExpr {
 }
 
 impl ExprConstrainable for classical::MetaExpr {
+    #[heapify]
     fn build_type_constraints(
         &self,
         tv_allocator: &mut TypeVarAllocator,
@@ -1438,36 +1380,14 @@ impl ExprConstrainable for classical::MetaExpr {
         ty_constraints: &mut TypeConstraints,
         dv_constraints: &mut DimVarConstraints,
     ) -> Result<InferType, LowerError> {
-        let mut executor = Executor::new();
-        let spawner = executor.spawner();
-        let root = self.build_type_constraints_heap(
-            tv_allocator,
-            env,
-            ty_constraints,
-            dv_constraints,
-            spawner,
-        );
-        executor.execute(root)
-    }
-    async fn build_type_constraints_heap(
-        &self,
-        tv_allocator: &mut TypeVarAllocator,
-        env: &mut TypeEnv,
-        ty_constraints: &mut TypeConstraints,
-        dv_constraints: &mut DimVarConstraints,
-        spawner: Spawner<'_>,
-    ) -> Result<InferType, LowerError> {
         match self {
             classical::MetaExpr::Mod { dividend, .. } => {
-                spawner
-                    .heapify(dividend.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await
+                heap_call!(dividend.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))
             }
 
             classical::MetaExpr::Variable { name, dbg } => {
@@ -1489,15 +1409,12 @@ impl ExprConstrainable for classical::MetaExpr {
                 upper: upper_opt,
                 dbg,
             } => {
-                let val_ty = spawner
-                    .heapify(val.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
+                let val_ty = heap_call!(val.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
 
                 let dim_val_opt = if let InferType::RegType {
                     elem_ty: RegKind::Bit,
@@ -1562,52 +1479,40 @@ impl ExprConstrainable for classical::MetaExpr {
             }
 
             classical::MetaExpr::UnaryOp { val, .. } => {
-                spawner
-                    .heapify(val.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await
+                heap_call!(val.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))
             }
 
             classical::MetaExpr::BinaryOp {
                 left, right, dbg, ..
             } => {
-                let left_ty = spawner
-                    .heapify(left.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
-                let right_ty = spawner
-                    .heapify(right.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
+                let left_ty = heap_call!(left.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
+                let right_ty = heap_call!(right.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
                 ty_constraints.insert(TypeConstraint::new(left_ty.clone(), right_ty, dbg.clone()));
                 Ok(left_ty)
             }
 
             classical::MetaExpr::ReduceOp { val, .. } => {
-                let _val_ty = spawner
-                    .heapify(val.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
+                let _val_ty = heap_call!(val.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
 
                 // TODO: add a type constraint that this is bit[N] for a new dv N
 
@@ -1623,28 +1528,22 @@ impl ExprConstrainable for classical::MetaExpr {
             }
 
             classical::MetaExpr::ModMul { y, .. } => {
-                let y_ty = spawner
-                    .heapify(y.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
+                let y_ty = heap_call!(y.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
                 Ok(y_ty)
             }
 
             classical::MetaExpr::Repeat { val, amt, dbg } => {
-                let val_ty = spawner
-                    .heapify(val.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
+                let val_ty = heap_call!(val.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
 
                 match val_ty {
                     InferType::RegType {
@@ -1676,24 +1575,18 @@ impl ExprConstrainable for classical::MetaExpr {
             }
 
             classical::MetaExpr::Concat { left, right, dbg } => {
-                let left_ty = spawner
-                    .heapify(left.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
-                let right_ty = spawner
-                    .heapify(right.build_type_constraints_heap(
-                        tv_allocator,
-                        env,
-                        ty_constraints,
-                        dv_constraints,
-                        spawner.clone(),
-                    ))
-                    .await?;
+                let left_ty = heap_call!(left.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
+                let right_ty = heap_call!(right.build_type_constraints(
+                    tv_allocator,
+                    env,
+                    ty_constraints,
+                    dv_constraints,
+                ))?;
 
                 match (left_ty, right_ty) {
                     (
